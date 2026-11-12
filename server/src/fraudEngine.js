@@ -2,7 +2,7 @@
  * Dual-Layer Fraud Detection Engine
  * Combines policy checks with anomaly risk scoring.
  */
-function evaluateRisk({ amount, origin, timeHour, velocity, locationMatch }) {
+function evaluateRisk({ amount = 0, origin = 'domestic', timeHour = 12, velocity = 1, locationMatch = true } = {}) {
   const amt = parseFloat(amount) || 0;
   const hour = parseInt(timeHour, 10) || 12;
   const vel = parseInt(velocity, 10) || 1;

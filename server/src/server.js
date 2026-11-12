@@ -33,35 +33,45 @@ io.on('connection', (socket) => {
     console.log('[Socket] Live Kaggle-benchmark stream simulation: ACTIVE');
 
     streamInterval = setInterval(() => {
-      const template = STREAM_POOL[streamIndex % STREAM_POOL.length];
-      streamIndex++;
+      try {
+        if (!STREAM_POOL || STREAM_POOL.length === 0) return;
+        const template = STREAM_POOL[streamIndex % STREAM_POOL.length];
+        streamIndex++;
 
-      const { riskScore, status, reasons } = evaluateRisk(template);
-      const isForeign = template.origin.startsWith('foreign');
+        const evaluated = evaluateRisk(template);
+        const riskScore = template.riskScore !== undefined ? template.riskScore : evaluated.riskScore;
+        const status = template.status || evaluated.status;
+        const reasons = template.reasons && template.reasons.length ? template.reasons : evaluated.reasons;
+        const origin = template.origin || (template.isForeign ? 'foreign' : 'domestic');
+        const isForeign = Boolean(template.isForeign || (typeof origin === 'string' && origin.startsWith('foreign')));
+        const country = template.country || (isForeign ? 'International' : 'Domestic (US)');
 
-      const liveTx = {
-        _id: `live-${Date.now()}`,
-        transactionId: `TXN-LIVE-${Math.floor(1000 + Math.random() * 9000)}`,
-        sender: template.sender,
-        merchant: template.merchant,
-        type: template.type,
-        amount: template.amount,
-        origin: template.origin,
-        country: isForeign ? 'International' : 'Domestic (US)',
-        isForeign,
-        timeHour: template.timeHour,
-        velocity: template.velocity,
-        locationMatch: template.locationMatch,
-        riskScore,
-        status,
-        reasons,
-        reviewedBy: null,
-        reviewedAt: null,
-        createdAt: new Date(),
-      };
+        const liveTx = {
+          _id: `live-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          transactionId: template.transactionId || `TXN-LIVE-${Math.floor(1000 + Math.random() * 9000)}`,
+          sender: template.sender || 'Unknown Cardholder',
+          merchant: template.merchant || 'Retail Merchant',
+          type: template.type || template.category || 'pos',
+          amount: template.amount || 0,
+          origin,
+          country,
+          isForeign,
+          timeHour: template.timeHour !== undefined ? template.timeHour : 12,
+          velocity: template.velocity !== undefined ? template.velocity : 1,
+          locationMatch: template.locationMatch !== false,
+          riskScore,
+          status,
+          reasons,
+          reviewedBy: null,
+          reviewedAt: null,
+          createdAt: new Date(),
+        };
 
-      // Broadcast new transaction to all active dashboards
-      io.emit('new-transaction', liveTx);
+        // Broadcast new transaction to all active dashboards
+        io.emit('new-transaction', liveTx);
+      } catch (streamErr) {
+        console.error('[Socket Stream Error]:', streamErr.message);
+      }
     }, 3200); // Emits every 3.2 seconds
   });
 

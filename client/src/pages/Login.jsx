@@ -86,6 +86,15 @@ export default function Login() {
             <button type="submit" disabled={loading} className="btn btn--primary" style={{ width: '100%', marginTop: '6px' }}>
               {loading ? 'Authenticating...' : 'Sign In as Analyst'} <ArrowRight size={16} />
             </button>
+
+            <button
+              type="button"
+              onClick={handleDemoFill}
+              className="btn btn--outline"
+              style={{ width: '100%', fontSize: '0.82rem' }}
+            >
+              Fill Demo Analyst Credentials
+            </button>
           </form>
 
 
