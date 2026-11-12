@@ -1,6 +1,6 @@
 {
   "info": {
-    "_postman_id": "sentinelpay-fsd-2026",
+    "_postman_id": "c4a0a06e-7d08-4f58-be40-614d15335431",
     "name": "SentinelPay REST API Collection",
     "description": "Comprehensive Postman collection for testing SentinelPay Fraud Detection Engine & Review System (Module 5 FSD).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"

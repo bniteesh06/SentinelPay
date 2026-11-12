@@ -88,20 +88,6 @@ export default function Login() {
             </button>
           </form>
 
-          {/* Demo Auto-Fill Shortcut */}
-          <div style={{ marginTop: '20px', padding: '12px', background: '#F8FAFC', borderRadius: '8px', border: '1px dashed var(--color-border)', textAlign: 'center' }}>
-            <span style={{ fontSize: '0.8rem', color: 'var(--color-muted)', display: 'block', marginBottom: '6px' }}>
-              Presentation Shortcut:
-            </span>
-            <button
-              type="button"
-              onClick={handleDemoFill}
-              className="btn btn--sm btn--outline"
-              style={{ width: '100%', fontSize: '0.82rem' }}
-            >
-              <CheckCircle2 size={13} color="var(--color-safe)" /> Auto-fill Demo Analyst (Niteesh)
-            </button>
-          </div>
 
           <div style={{ textAlign: 'center', marginTop: '20px', fontSize: '0.85rem', color: 'var(--color-muted)' }}>
             Need a reviewer account?{' '}
