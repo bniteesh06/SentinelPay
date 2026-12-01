@@ -6,9 +6,11 @@ const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api'
 
 async function request(endpoint, options = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
+  const token = localStorage.getItem('sentinelpay_token');
   const config = {
     headers: {
       'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options.headers,
     },
     ...options,
@@ -18,7 +20,9 @@ async function request(endpoint, options = {}) {
     const res = await fetch(url, config);
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(data.message || `Request failed with status ${res.status}`);
+      const error = new Error(data.message || `Request failed with status ${res.status}`);
+      error.status = res.status;
+      throw error;
     }
     return data;
   } catch (error) {
@@ -48,10 +52,16 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  reviewTransaction: (id, status, notes, reviewerName = 'Niteesh Balajee') =>
-    request(`/transactions/${id}/review`, {
+  reviewTransaction: (id, status, notes, reviewerName, options = {}) =>
+    request(`/transactions/${encodeURIComponent(id)}/review`, {
       method: 'PATCH',
-      body: JSON.stringify({ status, notes, reviewerName }),
+      body: JSON.stringify({
+        status,
+        notes,
+        reviewerName,
+        isRevert: Boolean(options.isRevert),
+        transaction: options.transaction || undefined,
+      }),
     }),
 
   deleteTransaction: (id) =>

@@ -7,7 +7,10 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     try {
       const saved = localStorage.getItem('sentinelpay_user');
-      return saved ? JSON.parse(saved) : null;
+      const token = localStorage.getItem('sentinelpay_token');
+      if (!saved || !token) return null;
+      const parsed = JSON.parse(saved);
+      return parsed && (parsed.token || token) ? { ...parsed, token: parsed.token || token } : null;
     } catch {
       return null;
     }
@@ -23,9 +26,9 @@ export function AuthProvider({ children }) {
         return res.data;
       }
     } catch (err) {
-      // Offline / fallback support
-      if (email === 'niteesh@sentinelpay.com' && password === 'admin123') {
-        const fallbackUser = { name: 'Niteesh Balajee', email, role: 'Senior Analyst', token: 'demo-token' };
+      // Offline / network fallback only when backend is unreachable
+      if (!err.status && email === 'niteesh@sentinelpay.com' && password === 'admin123') {
+        const fallbackUser = { name: 'Niteesh Balajee', email, role: 'Senior Analyst', token: 'demo-token', isOfflineSession: true };
         setUser(fallbackUser);
         localStorage.setItem('sentinelpay_user', JSON.stringify(fallbackUser));
         localStorage.setItem('sentinelpay_token', fallbackUser.token);
@@ -45,8 +48,8 @@ export function AuthProvider({ children }) {
         return res.data;
       }
     } catch (err) {
-      if (err.message && (err.message.includes('fetch') || err.message.includes('Failed'))) {
-        const fallbackUser = { name, email, role: 'Analyst', token: 'offline-token' };
+      if (!err.status && err.message && (err.message.includes('fetch') || err.message.includes('Failed'))) {
+        const fallbackUser = { name, email, role: 'Analyst', token: 'offline-token', isOfflineSession: true };
         setUser(fallbackUser);
         localStorage.setItem('sentinelpay_user', JSON.stringify(fallbackUser));
         localStorage.setItem('sentinelpay_token', fallbackUser.token);
@@ -63,7 +66,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, register, logout, isAuthenticated: !!user }}>
+    <AuthContext.Provider value={{ user, login, register, logout, isAuthenticated: Boolean(user && user.token) }}>
       {children}
     </AuthContext.Provider>
   );

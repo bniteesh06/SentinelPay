@@ -15,13 +15,22 @@ let memoryTransactions = [...SEED_TRANSACTIONS];
 // JWT Middleware
 const protect = (req, res, next) => {
   const token = req.headers.authorization?.startsWith('Bearer ') && req.headers.authorization.split(' ')[1];
-  if (!token) return res.status(401).json({ success: false, message: 'No token provided' });
+  if (!token) return res.status(401).json({ success: false, message: 'Analyst authentication required. Please log in.' });
   try {
     req.user = jwt.verify(token, JWT_SECRET);
     next();
   } catch {
-    res.status(401).json({ success: false, message: 'Invalid token' });
+    res.status(401).json({ success: false, message: 'Invalid or expired analyst session. Please log in again.' });
   }
+};
+
+// Analyst Role Guard
+const requireAnalyst = (req, res, next) => {
+  const role = (req.user?.role || '').toLowerCase();
+  if (!['analyst', 'admin', 'senior analyst'].includes(role)) {
+    return res.status(403).json({ success: false, message: 'Analyst privileges required for this action.' });
+  }
+  next();
 };
 
 // --- Transaction Endpoints ---
@@ -92,30 +101,140 @@ router.get('/transactions', async (req, res) => {
   res.json({ success: true, count: list.length, data: list });
 });
 
-// 4. Review Transaction
-router.patch('/transactions/:id/review', async (req, res) => {
-  const { status, notes, reviewerName } = req.body;
-  const update = {
-    status,
-    reviewedBy: reviewerName || 'Niteesh Balajee',
-    reviewedAt: new Date(),
-    reviewerNotes: notes || (status === 'SAFE' ? 'Approved by analyst' : 'Blocked as confirmed fraud'),
+// 4. Review / Revert Transaction (Authenticated Analysts Only)
+router.patch('/transactions/:id/review', protect, requireAnalyst, async (req, res) => {
+  const { status, notes, reviewerName, isRevert, transaction } = req.body;
+  const ALLOWED_STATUSES = ['SAFE', 'FLAGGED', 'BLOCKED'];
+
+  const resolvedReviewer = req.user?.name || reviewerName || 'Analyst';
+  const now = new Date();
+
+  const buildUpdate = (existing) => {
+    const fromStatus = existing.status;
+    const targetStatus = status || (isRevert ? existing.previousStatus || 'FLAGGED' : null);
+
+    if (!ALLOWED_STATUSES.includes(targetStatus)) {
+      return { error: `Invalid status. Allowed values: ${ALLOWED_STATUSES.join(', ')}` };
+    }
+
+    const defaultNote = isRevert
+      ? `Reverted from ${fromStatus} to ${targetStatus} by analyst`
+      : targetStatus === 'SAFE'
+        ? 'Cleared as legitimate by analyst'
+        : targetStatus === 'BLOCKED'
+          ? 'Blocked as confirmed fraud'
+          : 'Moved to review queue by analyst';
+
+    const resolvedNotes = notes?.trim() || defaultNote;
+    const historyEntry = {
+      fromStatus,
+      toStatus: targetStatus,
+      reviewedBy: resolvedReviewer,
+      reviewedAt: now,
+      notes: resolvedNotes,
+      isRevert: Boolean(isRevert),
+    };
+
+    return {
+      status: targetStatus,
+      previousStatus: fromStatus !== targetStatus ? fromStatus : existing.previousStatus || null,
+      reviewedBy: resolvedReviewer,
+      reviewedAt: now,
+      reviewerNotes: resolvedNotes,
+      historyEntry,
+    };
   };
 
   if (isDbConnected()) {
     const q = mongoose.Types.ObjectId.isValid(req.params.id) ? { _id: req.params.id } : { transactionId: req.params.id };
-    const updated = await Transaction.findOneAndUpdate(q, update, { new: true });
-    return updated ? res.json({ success: true, data: updated }) : res.status(404).json({ success: false, message: 'Not found' });
+    let existing = await Transaction.findOne(q);
+
+    // Persist live-streamed transaction if reviewed before initial DB save
+    if (!existing && transaction) {
+      const initialStatus = ALLOWED_STATUSES.includes(transaction.status) ? transaction.status : 'FLAGGED';
+      const payload = buildUpdate({ status: initialStatus, previousStatus: null });
+      if (payload.error) return res.status(400).json({ success: false, message: payload.error });
+
+      const created = await Transaction.create({
+        transactionId: transaction.transactionId || req.params.id,
+        sender: transaction.sender || 'Unknown Cardholder',
+        amount: parseFloat(transaction.amount) || 0.01,
+        origin: ['domestic', 'foreign', 'foreign_high_risk'].includes(transaction.origin) ? transaction.origin : 'domestic',
+        country: transaction.country || 'Domestic',
+        isForeign: Boolean(transaction.isForeign),
+        timeHour: Number.isInteger(transaction.timeHour) ? transaction.timeHour : 12,
+        velocity: Math.max(1, parseInt(transaction.velocity, 10) || 1),
+        locationMatch: transaction.locationMatch !== false,
+        riskScore: Math.min(100, Math.max(0, Number(transaction.riskScore) || 0)),
+        status: payload.status,
+        previousStatus: payload.previousStatus,
+        reasons: Array.isArray(transaction.reasons) ? transaction.reasons : [],
+        reviewedBy: payload.reviewedBy,
+        reviewedAt: payload.reviewedAt,
+        reviewerNotes: payload.reviewerNotes,
+        reviewHistory: [payload.historyEntry],
+      });
+      return res.json({ success: true, data: created });
+    }
+
+    if (!existing) return res.status(404).json({ success: false, message: 'Transaction not found' });
+
+    const payload = buildUpdate(existing);
+    if (payload.error) return res.status(400).json({ success: false, message: payload.error });
+
+    const updated = await Transaction.findOneAndUpdate(
+      q,
+      {
+        $set: {
+          status: payload.status,
+          previousStatus: payload.previousStatus,
+          reviewedBy: payload.reviewedBy,
+          reviewedAt: payload.reviewedAt,
+          reviewerNotes: payload.reviewerNotes,
+        },
+        $push: { reviewHistory: payload.historyEntry },
+      },
+      { new: true }
+    );
+    return res.json({ success: true, data: updated });
   }
 
-  const idx = memoryTransactions.findIndex((t) => t._id === req.params.id || t.transactionId === req.params.id);
-  if (idx === -1) return res.status(404).json({ success: false, message: 'Not found' });
-  memoryTransactions[idx] = { ...memoryTransactions[idx], ...update };
+  let idx = memoryTransactions.findIndex((t) => t._id === req.params.id || t.transactionId === req.params.id);
+
+  // Persist live-streamed transaction into in-memory store if not present yet
+  if (idx === -1 && transaction) {
+    const newTx = {
+      ...transaction,
+      _id: transaction._id || `m-${Date.now()}`,
+      transactionId: transaction.transactionId || req.params.id,
+      previousStatus: null,
+      reviewHistory: [],
+      createdAt: transaction.createdAt || now,
+    };
+    memoryTransactions.unshift(newTx);
+    idx = 0;
+  }
+
+  if (idx === -1) return res.status(404).json({ success: false, message: 'Transaction not found' });
+
+  const existing = memoryTransactions[idx];
+  const payload = buildUpdate(existing);
+  if (payload.error) return res.status(400).json({ success: false, message: payload.error });
+
+  memoryTransactions[idx] = {
+    ...existing,
+    status: payload.status,
+    previousStatus: payload.previousStatus,
+    reviewedBy: payload.reviewedBy,
+    reviewedAt: payload.reviewedAt,
+    reviewerNotes: payload.reviewerNotes,
+    reviewHistory: [...(existing.reviewHistory || []), payload.historyEntry],
+  };
   res.json({ success: true, data: memoryTransactions[idx] });
 });
 
-// 5. Delete Transaction
-router.delete('/transactions/:id', async (req, res) => {
+// 5. Delete Transaction (Authenticated Analysts Only)
+router.delete('/transactions/:id', protect, requireAnalyst, async (req, res) => {
   if (isDbConnected()) {
     const q = mongoose.Types.ObjectId.isValid(req.params.id) ? { _id: req.params.id } : { transactionId: req.params.id };
     await Transaction.findOneAndDelete(q);

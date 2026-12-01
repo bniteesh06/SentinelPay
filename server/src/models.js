@@ -15,10 +15,24 @@ const transactionSchema = new mongoose.Schema(
     locationMatch: { type: Boolean, default: true },
     riskScore: { type: Number, required: true, min: 0, max: 100 },
     status: { type: String, enum: ['SAFE', 'FLAGGED', 'BLOCKED'], default: 'SAFE', index: true },
+    previousStatus: { type: String, enum: ['SAFE', 'FLAGGED', 'BLOCKED', null], default: null },
     reasons: { type: [String], default: [] },
     reviewedBy: { type: String, default: null },
     reviewedAt: { type: Date, default: null },
     reviewerNotes: { type: String, default: null },
+    reviewHistory: {
+      type: [
+        {
+          fromStatus: { type: String, enum: ['SAFE', 'FLAGGED', 'BLOCKED'] },
+          toStatus: { type: String, enum: ['SAFE', 'FLAGGED', 'BLOCKED'] },
+          reviewedBy: { type: String },
+          reviewedAt: { type: Date },
+          notes: { type: String },
+          isRevert: { type: Boolean, default: false },
+        },
+      ],
+      default: [],
+    },
   },
   { timestamps: true }
 );

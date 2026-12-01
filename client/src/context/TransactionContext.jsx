@@ -74,7 +74,7 @@ const LOCAL_STREAM_POOL = [
 ];
 
 export function TransactionProvider({ children }) {
-  const { user } = useAuth();
+  const { user, isAuthenticated, logout } = useAuth();
   const [transactions, setTransactions] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isServerConnected, setIsServerConnected] = useState(false);
@@ -208,19 +208,53 @@ export function TransactionProvider({ children }) {
     return formData;
   };
 
-  // Review transaction (records actual logged-in analyst)
-  const reviewTransaction = async (id, newStatus, reviewerNotes) => {
-    const reviewerName = user ? user.name : 'Niteesh Balajee';
+  // Review or revert transaction (Authenticated Analysts Only)
+  const reviewTransaction = async (id, newStatus, reviewerNotes, options = {}) => {
+    if (!isAuthenticated || !user) {
+      throw new Error('Analyst authentication required. Please sign in to perform this action.');
+    }
+
+    const reviewerName = user.name;
+    const isRevert = Boolean(options.isRevert);
+    const existingTx = transactions.find((t) => t._id === id || t.transactionId === id || t.id === id);
+    if (!existingTx) {
+      throw new Error('Transaction not found.');
+    }
+
+    const fromStatus = existingTx.status;
+    const targetStatus = newStatus || (isRevert ? existingTx.previousStatus || 'FLAGGED' : fromStatus);
+    const defaultNote = isRevert
+      ? `Reverted from ${fromStatus} to ${targetStatus} by analyst`
+      : targetStatus === 'SAFE'
+        ? 'Cleared as legitimate by analyst'
+        : targetStatus === 'BLOCKED'
+          ? 'Blocked as confirmed fraud'
+          : 'Moved to review queue by analyst';
+    const resolvedNotes = reviewerNotes?.trim() || defaultNote;
+    const nowIso = new Date().toISOString();
+
+    const historyEntry = {
+      fromStatus,
+      toStatus: targetStatus,
+      reviewedBy: reviewerName,
+      reviewedAt: nowIso,
+      notes: resolvedNotes,
+      isRevert,
+    };
+
+    const previousSnapshot = transactions;
     setTransactions((prev) =>
       prev.map((t) => {
         const match = t._id === id || t.transactionId === id || t.id === id;
         return match
           ? {
               ...t,
-              status: newStatus,
+              status: targetStatus,
+              previousStatus: fromStatus !== targetStatus ? fromStatus : t.previousStatus || null,
               reviewedBy: reviewerName,
-              reviewedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              reviewerNotes: reviewerNotes || (newStatus === 'SAFE' ? 'Approved by analyst' : 'Confirmed fraud'),
+              reviewedAt: nowIso,
+              reviewerNotes: resolvedNotes,
+              reviewHistory: [...(t.reviewHistory || []), historyEntry],
             }
           : t;
       })
@@ -228,8 +262,24 @@ export function TransactionProvider({ children }) {
 
     if (isServerConnected) {
       try {
-        await api.reviewTransaction(id, newStatus, reviewerNotes, reviewerName);
+        const res = await api.reviewTransaction(id, targetStatus, resolvedNotes, reviewerName, {
+          isRevert,
+          transaction: existingTx,
+        });
+        if (res && res.data) {
+          setTransactions((prev) =>
+            prev.map((t) =>
+              t._id === id || t.transactionId === id || t.id === id ? res.data : t
+            )
+          );
+          return res.data;
+        }
       } catch (err) {
+        if (err.status === 401 || err.status === 403) {
+          setTransactions(previousSnapshot);
+          if (err.status === 401) logout();
+          throw new Error(err.message || 'Analyst session expired. Please log in again.');
+        }
         console.warn('[Context] Backend review sync failed:', err.message);
       }
     }

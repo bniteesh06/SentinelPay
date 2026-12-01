@@ -48,7 +48,7 @@ io.on('connection', (socket) => {
 
         const liveTx = {
           _id: `live-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-          transactionId: template.transactionId || `TXN-LIVE-${Math.floor(1000 + Math.random() * 9000)}`,
+          transactionId: `TXN-LIVE-${Math.floor(1000 + Math.random() * 9000)}`,
           sender: template.sender || 'Unknown Cardholder',
           merchant: template.merchant || 'Retail Merchant',
           type: template.type || template.category || 'pos',
@@ -61,9 +61,11 @@ io.on('connection', (socket) => {
           locationMatch: template.locationMatch !== false,
           riskScore,
           status,
+          previousStatus: null,
           reasons,
           reviewedBy: null,
           reviewedAt: null,
+          reviewHistory: [],
           createdAt: new Date(),
         };
 
