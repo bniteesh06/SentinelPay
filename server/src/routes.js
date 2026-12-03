@@ -1,4 +1,5 @@
 const express = require('express');
+const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const { Transaction, User } = require('./models');
@@ -9,8 +10,9 @@ const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'sentinelpay_secret_2026';
 const isDbConnected = () => mongoose.connection.readyState === 1;
 
-// Initialize in-memory store with realistic Kaggle dataset
+// Initialize in-memory stores for offline fallback mode
 let memoryTransactions = [...SEED_TRANSACTIONS];
+const memoryUsers = [];
 
 // JWT Middleware
 const protect = (req, res, next) => {
@@ -250,18 +252,27 @@ router.post('/auth/login', async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) return res.status(400).json({ success: false, message: 'Email and password required' });
 
+  const normalizedEmail = email.trim().toLowerCase();
+
   if (isDbConnected()) {
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: normalizedEmail });
     if (user && (await user.matchPassword(password))) {
       const token = jwt.sign({ id: user._id, name: user.name, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
       return res.json({ success: true, data: { name: user.name, email: user.email, role: user.role, token } });
     }
   }
 
+  // In-memory registered users fallback (when MongoDB is offline)
+  const memUser = memoryUsers.find((u) => u.email === normalizedEmail);
+  if (memUser && (await bcrypt.compare(password, memUser.passwordHash))) {
+    const token = jwt.sign({ id: memUser.id, name: memUser.name, role: memUser.role }, JWT_SECRET, { expiresIn: '7d' });
+    return res.json({ success: true, data: { name: memUser.name, email: memUser.email, role: memUser.role, token } });
+  }
+
   // Demo analyst fallback
-  if (email === 'niteesh@sentinelpay.com' && password === 'admin123') {
+  if (normalizedEmail === 'niteesh@sentinelpay.com' && password === 'admin123') {
     const token = jwt.sign({ id: 'u-1', name: 'Niteesh Balajee', role: 'analyst' }, JWT_SECRET, { expiresIn: '7d' });
-    return res.json({ success: true, data: { name: 'Niteesh Balajee', email, role: 'Senior Analyst', token } });
+    return res.json({ success: true, data: { name: 'Niteesh Balajee', email: normalizedEmail, role: 'Senior Analyst', token } });
   }
 
   res.status(401).json({ success: false, message: 'Invalid email or password' });
@@ -270,17 +281,34 @@ router.post('/auth/login', async (req, res) => {
 router.post('/auth/register', async (req, res) => {
   const { name, email, password } = req.body;
   if (!name || !email || !password) return res.status(400).json({ success: false, message: 'All fields required' });
+  if (password.length < 6) return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const trimmedName = name.trim();
 
   if (isDbConnected()) {
-    const exists = await User.findOne({ email });
+    const exists = await User.findOne({ email: normalizedEmail });
     if (exists) return res.status(400).json({ success: false, message: 'User already exists' });
-    const user = await User.create({ name, email, password });
+    const user = await User.create({ name: trimmedName, email: normalizedEmail, password });
     const token = jwt.sign({ id: user._id, name: user.name, role: user.role }, JWT_SECRET, { expiresIn: '7d' });
     return res.status(201).json({ success: true, data: { name: user.name, email: user.email, role: user.role, token } });
   }
 
-  const token = jwt.sign({ id: 'u-new', name, role: 'analyst' }, JWT_SECRET, { expiresIn: '7d' });
-  res.status(201).json({ success: true, data: { name, email, role: 'Analyst', token } });
+  if (normalizedEmail === 'niteesh@sentinelpay.com' || memoryUsers.some((u) => u.email === normalizedEmail)) {
+    return res.status(400).json({ success: false, message: 'User already exists' });
+  }
+
+  const newUser = {
+    id: `u-${Date.now()}`,
+    name: trimmedName,
+    email: normalizedEmail,
+    passwordHash: await bcrypt.hash(password, 10),
+    role: 'analyst',
+  };
+  memoryUsers.push(newUser);
+
+  const token = jwt.sign({ id: newUser.id, name: newUser.name, role: newUser.role }, JWT_SECRET, { expiresIn: '7d' });
+  res.status(201).json({ success: true, data: { name: newUser.name, email: newUser.email, role: 'Analyst', token } });
 });
 
 router.get('/auth/profile', protect, (req, res) => {
